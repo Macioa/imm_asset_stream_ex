@@ -23,27 +23,20 @@ Use a key of its own, not your sign-in key. Otherwise an asset token could be us
 
 ## With Immutable Stack's ApiToken
 
-`ApiToken.sign/2` and `open/2` do the PASETO work. This example has not been run in a generated app.
+`immutable -add_auth` writes this module for you, as `AuthWeb.AssetStream.Token`. `ApiToken` does the PASETO work, with a key pair of its own derived from the signing seed:
 
 ```elixir
 @impl true
 def sign(claims, ttl) do
+  {_public, secret} = ApiToken.keypair("asset stream")
   expires_at = DateTime.add(DateTime.utc_now(), ttl, :second)
-  claims = Map.merge(claims, %{"typ" => "asset", "exp" => DateTime.to_iso8601(expires_at)})
-  {:ok, claims |> Jason.encode!() |> ApiToken.sign(secret_key()), expires_at}
+  claims = Map.put(claims, "exp", DateTime.to_iso8601(expires_at))
+  {:ok, claims |> Jason.encode!() |> ApiToken.sign(secret), expires_at}
 end
 
 @impl true
-def verify(token) do
-  with {:ok, json} <- ApiToken.open(token, public_key()),
-       {:ok, %{"typ" => "asset", "exp" => exp} = claims} <- Jason.decode(json),
-       {:ok, expires_at, _offset} <- DateTime.from_iso8601(exp),
-       true <- DateTime.after?(expires_at, DateTime.utc_now()),
-       do: {:ok, claims}
-end
+def verify(token), do: ApiToken.claims(token, public_key())
 ```
-
-`secret_key/0` and `public_key/0` are yours, from a seed other than `API_TOKEN_SIGNING_SEED`.
 
 ## Claims
 

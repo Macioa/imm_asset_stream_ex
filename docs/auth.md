@@ -41,36 +41,15 @@ def allowed?(nil, _asset), do: false
 
 ## With Immutable Stack's auth
 
-It hands every question to the code that `-add_auth` generates. This example has not been run in a generated app.
+`immutable -init` and `-add_auth` write this module for you, as `AuthWeb.AssetStream.Auth`. It hands every question to the generated account code:
 
 ```elixir
-defmodule MyAppWeb.AssetAuth do
-  @behaviour ImmAssetStream.Auth
-  alias ImmAssetStream.{Asset, Subject}
-  alias MyAppWeb.Accounts
-  alias MyAppWeb.Accounts.{Reach, User}
+def allowed?(%Subject{data: user}, %Asset{owner: {:account, id}, tags: [], groups: []}),
+  do: Accounts.account_member?(id, user)
 
-  @impl true
-  def subject(%{assigns: %{current_user: %User{} = user}}), do: {:ok, %Subject{id: user.id, data: user}}
-  def subject(_conn), do: :error
+def allowed?(%Subject{data: user}, %Asset{owner: {:account, id}} = asset),
+  do: user |> Reach.of(asset.tags, asset.groups) |> Map.has_key?(id)
 
-  @impl true
-  def load(id) do
-    with %User{} = user <- MyApp.AuthRepo.get(User, id), do: {:ok, %Subject{id: id, data: user}}
-  end
-
-  @impl true
-  def allowed?(_subject, %Asset{public: true}), do: true
-  def allowed?(nil, _asset), do: false
-  def allowed?(%Subject{id: id}, %Asset{owner: {:user, id}}), do: true
-
-  def allowed?(%Subject{data: user}, %Asset{owner: {:account, id}, tags: [], groups: []}),
-    do: Accounts.account_member?(id, user)
-
-  def allowed?(%Subject{data: user}, %Asset{owner: {:account, id}, tags: tags, groups: groups}),
-    do: user |> Reach.of(tags, groups) |> Map.has_key?(id)
-
-  def allowed?(_subject, %Asset{tags: [], groups: []}), do: false
-  def allowed?(%Subject{data: user}, asset), do: Accounts.user_has_access?(user, asset.tags, asset.groups)
-end
+def allowed?(%Subject{data: user}, asset),
+  do: Accounts.user_has_access?(user, asset.tags, asset.groups)
 ```
