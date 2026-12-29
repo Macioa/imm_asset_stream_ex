@@ -1,9 +1,12 @@
 /**
  * Checks an asset token at the edge, then streams the file or returns its signed URL.
  *
- * It uses only web standards (Request, Response, fetch, Web Crypto), so one file runs on Cloudflare
- * Workers, Deno, Vercel, Netlify, Supabase and Node. Every setting is read from `env`, and a missing
- * one refuses the request.
+ * It asks your server about the token. Give it a `verify` adapter, `(token, env) => claims or undefined`,
+ * to check tokens without the server.
+ *
+ * It uses only web standards (Request, Response, fetch), so one file runs on Cloudflare Workers, Deno,
+ * Vercel, Netlify, Supabase and Node. Every setting is read from `env`, and a missing one refuses the
+ * request.
  *
  * @module priv/edge/asset_edge
  * @example
@@ -11,8 +14,6 @@
  * export default { fetch: (request, env) => createAssetEdge(env)(request) };
  */
 
-const HEADER = "v4.public.";
-const SIGNATURE_LENGTH = 64;
 const FORWARDED = ["range", "if-match", "if-range"];
 const RETURNED = ["content-type", "content-length", "content-range", "etag"];
 const PASSED_ON = [200, 206, 403, 404, 412, 416];
@@ -51,65 +52,17 @@ const answer = (status, body, headers) =>
 
 /* ---------- Checking the token here ---------- */
 
-const fromBase64Url = (text) =>
-  Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (char) =>
-    char.charCodeAt(0),
-  );
-
-const littleEndian64 = (number) => {
-  const bytes = new Uint8Array(8);
-  new DataView(bytes.buffer).setBigUint64(0, BigInt(number), true);
-  return bytes;
-};
-
-const concat = (parts) => {
-  const joined = new Uint8Array(parts.reduce((total, { length }) => total + length, 0));
-  parts.reduce((offset, part) => {
-    joined.set(part, offset);
-    return offset + part.length;
-  }, 0);
-  return joined;
-};
-
-/** PASETO signs a count, then each piece with its length. The footer and assertion are empty */
-const signedBytes = (message) => {
-  const pieces = [new TextEncoder().encode(HEADER), message, new Uint8Array(), new Uint8Array()];
-  return concat([
-    littleEndian64(pieces.length),
-    ...pieces.flatMap((piece) => [littleEndian64(piece.length), piece]),
-  ]);
-};
-
-const isSignedBy = async (key, signature, bytes) => {
-  const imported = await crypto.subtle.importKey(
-    "raw",
-    fromBase64Url(key),
-    { name: "Ed25519" },
-    false,
-    ["verify"],
-  );
-  return crypto.subtle.verify({ name: "Ed25519" }, imported, signature, bytes);
-};
-
-const readClaims = async (token, keys) => {
-  if (!token.startsWith(HEADER)) return undefined;
-  const raw = fromBase64Url(token.slice(HEADER.length)),
-    message = raw.slice(0, -SIGNATURE_LENGTH),
-    signature = raw.slice(-SIGNATURE_LENGTH),
-    bytes = signedBytes(message),
-    checks = await Promise.all(keys.map((key) => isSignedBy(key, signature, bytes)));
-  return checks.includes(true) ? JSON.parse(new TextDecoder().decode(message)) : undefined;
-};
-
-const isCurrent = ({ typ, exp }) => typ === "asset" && Date.parse(exp) > Date.now();
-
-/** Quick, but a token works until it expires, even after its holder lost access */
-const checkHere = async (token, { PASETO_PUBLIC_KEYS }) => {
-  const keys = list(PASETO_PUBLIC_KEYS);
-  if (keys.length === 0) return refusal(503);
-  const claims = await readClaims(token, keys).catch(() => undefined);
-  if (!claims || !isCurrent(claims)) return refusal(401);
-  return { url: claims.url, key: claims.key, size: claims.size, type: undefined };
+/**
+ * With a verify adapter, no request goes to the server. A token then works until it expires, even after
+ * its holder lost access. An adapter that throws is not set up right, so nothing is sent
+ */
+const checkHere = async (token, env, verify) => {
+  try {
+    const claims = await verify(token, env);
+    return claims ? { url: claims.url, key: claims.key, size: claims.size } : refusal(401);
+  } catch {
+    return refusal(503);
+  }
 };
 
 /* ---------- Asking the server ---------- */
@@ -189,23 +142,25 @@ const deliver = (request, file, env) => {
 
 /* ---------- The function ---------- */
 
-const respond = async (request, env) => {
+const respond = async (request, env, verify) => {
   const [_all, token] = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "") ?? [];
 
   if (request.method === "OPTIONS") return answer(204);
   if (request.method !== "GET") return answer(405);
   if (!token) return answer(401);
 
-  const file = await (env.VERIFY === "local" ? checkHere : askServer)(token, env);
+  const file = await (verify ? checkHere(token, env, verify) : askServer(token, env));
   return file.status ? answer(file.status) : deliver(request, file, env);
 };
 
-const createAssetEdge = (env) => async (request) => {
-  const response = await respond(request, env);
-  Object.entries(corsHeaders(request, env)).forEach(([name, value]) =>
-    response.headers.set(name, value),
-  );
-  return response;
-};
+const createAssetEdge =
+  (env, { verify } = {}) =>
+  async (request) => {
+    const response = await respond(request, env, verify);
+    Object.entries(corsHeaders(request, env)).forEach(([name, value]) =>
+      response.headers.set(name, value),
+    );
+    return response;
+  };
 
 export { createAssetEdge };

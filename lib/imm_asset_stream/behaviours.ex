@@ -1,12 +1,12 @@
 defmodule ImmAssetStream.Auth do
   @moduledoc """
-  Connects your sign-in and permissions. Any auth system fits behind these three functions.
+  Connects your sign-in and permissions. The lib has no access rules of its own: it only asks.
 
   ## Examples
 
       defmodule MyApp.AssetAuth do
         @behaviour ImmAssetStream.Auth
-        alias ImmAssetStream.Subject
+        alias ImmAssetStream.{Asset, Subject}
 
         @impl true
         def subject(%{assigns: %{current_user: user}}), do: {:ok, %Subject{id: user.id, data: user}}
@@ -16,7 +16,9 @@ defmodule ImmAssetStream.Auth do
         def load(id), do: with(%{} = user <- MyApp.Users.get(id), do: {:ok, %Subject{id: id, data: user}})
 
         @impl true
-        def holds?(%Subject{data: user}, owner, tags, groups), do: MyApp.Access.any?(user, owner, tags, groups)
+        def allowed?(_subject, %Asset{public: true}), do: true
+        def allowed?(nil, _asset), do: false
+        def allowed?(%Subject{data: user}, asset), do: MyApp.Access.may_read?(user, asset.owner, asset.tags)
       end
   """
   alias ImmAssetStream.{Asset, Subject}
@@ -28,16 +30,16 @@ defmodule ImmAssetStream.Auth do
   @callback load(id :: String.t()) :: {:ok, Subject.t()} | term()
 
   @doc """
-  Whether the subject holds any of the tags or groups from the owner, or everywhere when it is nil.
-  With no tags and no groups, whether the subject belongs to the owner.
+  Whether the subject may read the asset now. The subject is nil when nobody is signed in. Anything but
+  `true` refuses, so answer `true` only for access you recognize.
   """
-  @callback holds?(Subject.t(), Asset.owner(), tags :: [String.t()], groups :: [String.t()]) :: boolean()
+  @callback allowed?(Subject.t() | nil, Asset.t()) :: boolean()
 end
 
 defmodule ImmAssetStream.Token do
   @moduledoc """
-  Signs and checks tokens, normally PASETO v4.public. Use a key of its own: a token signed with your
-  sign-in key could be used to sign in.
+  Connects your tokens. The lib says which file a token opens. Your module adds the expiry, signs, and
+  later checks both. Use a key of its own: a token signed with your sign-in key could be used to sign in.
 
   ## Examples
 
@@ -45,25 +47,27 @@ defmodule ImmAssetStream.Token do
         @behaviour ImmAssetStream.Token
 
         @impl true
-        def sign(claims), do: {:ok, claims |> Jason.encode!() |> MyApp.Paseto.sign(secret_key())}
+        def sign(claims, ttl) do
+          expires_at = DateTime.add(DateTime.utc_now(), ttl, :second)
+          {:ok, MyApp.Tokens.sign(claims, expires_at, key: :assets), expires_at}
+        end
 
         @impl true
-        def verify(token) do
-          with {:ok, json} <- MyApp.Paseto.open(token, public_key()), do: Jason.decode(json)
-        end
+        def verify(token), do: MyApp.Tokens.verify(token, key: :assets)
       end
   """
 
-  @doc "Signs the claims, a map with string keys."
-  @callback sign(claims :: map()) :: {:ok, String.t()} | {:error, term()}
+  @doc "Signs the claims, a map with string keys, for `ttl` seconds."
+  @callback sign(claims :: map(), ttl :: pos_integer()) ::
+              {:ok, token :: String.t(), expires_at :: DateTime.t()} | {:error, term()}
 
-  @doc "The claims of a token with a good signature. The lib checks the type and expiry itself."
+  @doc "The claims of a token that is genuine and has not expired. Anything but `{:ok, claims}` refuses it."
   @callback verify(token :: String.t()) :: {:ok, map()} | term()
 end
 
 defmodule ImmAssetStream.Catalog do
   @moduledoc """
-  Remembers assets and their revisions. `ImmAssetStream.Catalog.Ecto` is a ready-made one.
+  Connects the place where you keep assets and their revisions, such as your own schema and context.
 
   ## Examples
 
@@ -74,7 +78,10 @@ defmodule ImmAssetStream.Catalog do
   @doc "One revision, or the current one."
   @callback fetch(asset_id :: String.t(), revision :: String.t() | :current) :: {:ok, Asset.t()} | :error
 
-  @doc "Saves a revision as the current one, and marks the one before as replaced."
+  @doc """
+  Saves a revision as the current one, and sets `replaced_at` on the one before. Do both or neither, and
+  let an asset have only one current revision.
+  """
   @callback commit(Asset.t()) :: {:ok, Asset.t()} | {:error, term()}
 
   @doc "The revisions replaced before a moment. Never a current one."

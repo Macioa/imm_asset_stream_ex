@@ -13,6 +13,7 @@ import { after, before, describe, it } from "node:test";
 import { createAssetEdge } from "../../priv/edge/asset_edge.js";
 import { publicKey, sign } from "./paseto.mjs";
 import { startStack, url } from "./stack.mjs";
+import { verify } from "./verify_paseto.js";
 
 const { ports, stop } = await startStack();
 const app = url(ports.app);
@@ -156,16 +157,16 @@ for (const [host, asks, local] of [
 }
 
 describe("settings", () => {
-  const call = (env, token = slowToken()) =>
-    createAssetEdge(env)(new Request("http://edge", { headers: { authorization: `Bearer ${token}` } }));
+  const call = (env, adapters) =>
+    createAssetEdge(env, adapters)(new Request("http://edge", { headers: { authorization: `Bearer ${slowToken()}` } }));
 
   it("E10 refuses when the server is down or a setting is missing", async () => {
     const down = { AUTH_URL: "http://127.0.0.1:1", EDGE_SECRET: "x", ORIGIN_HOSTS: "127.0.0.1:4900" };
     const hits = slow.hits;
     assert.equal((await call(down)).status, 503);
     assert.equal((await call({})).status, 503);
-    assert.equal((await call({ VERIFY: "local" })).status, 503);
-    assert.equal((await call({ VERIFY: "local", PASETO_PUBLIC_KEYS: publicKey("asset key") })).status, 502);
+    assert.equal((await call({}, { verify })).status, 503);
+    assert.equal((await call({ PASETO_PUBLIC_KEYS: publicKey("asset key") }, { verify })).status, 502);
     assert.equal((await call({ AUTH_URL: `${app}/s3/verify`, EDGE_SECRET: "wrong" })).status, 503);
     assert.equal(slow.hits, hits);
   });

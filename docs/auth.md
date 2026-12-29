@@ -1,11 +1,11 @@
 # Auth
 
-Any sign-in works behind three functions.
+The library has no access rules of its own. It asks your module three questions.
 
 ```elixir
 defmodule MyApp.AssetAuth do
   @behaviour ImmAssetStream.Auth
-  alias ImmAssetStream.Subject
+  alias ImmAssetStream.{Asset, Subject}
 
   @impl true
   def subject(%{assigns: %{current_user: user}}), do: {:ok, %Subject{id: user.id, data: user}}
@@ -17,8 +17,9 @@ defmodule MyApp.AssetAuth do
   end
 
   @impl true
-  def holds?(%Subject{data: user}, owner, tags, groups),
-    do: MyApp.Access.any?(user, owner, tags, groups)
+  def allowed?(_subject, %Asset{public: true}), do: true
+  def allowed?(nil, _asset), do: false
+  def allowed?(%Subject{data: user}, asset), do: MyApp.Access.may_read?(user, asset.owner, asset.tags)
 end
 ```
 
@@ -26,27 +27,50 @@ end
 |---|---|---|
 | `subject/1` | Who is asking | On a grant |
 | `load/1` | Who a token was given to | When a token is used, so removed access counts at once |
-| `holds?/4` | Whether they hold any of these tags or groups | On both. See [Access](access.md) |
+| `allowed?/2` | Whether they may read this asset | On both. See [Access](access.md) |
 
 Put `Plug.Grants` behind the plug that sets `current_user`, and after `Plug.Parsers`. `Plug.Verify` needs `Plug.Parsers` too. `Plug.Stream` and `Plug.Verify` don't need the sign-in: they check the token or the edge secret.
 
-## With roles only
+## With roles
 
 ```elixir
-def holds?(%Subject{data: %{role: :admin}}, _owner, _tags, _groups), do: true
-def holds?(%Subject{data: %{role: role}}, nil, tags, _groups), do: to_string(role) in tags
-def holds?(_subject, _owner, _tags, _groups), do: false
+def allowed?(%Subject{data: %{role: :admin}}, _asset), do: true
+def allowed?(%Subject{data: %{role: role}}, %Asset{tags: tags}), do: to_string(role) in tags
+def allowed?(nil, _asset), do: false
 ```
 
-## With accounts, tags and groups
+## With Immutable Stack's auth
 
-This one fits the auth that Immutable Stack generates. `load/1` depends on how your app reads a user.
+It hands every question to the code that `-add_auth` generates. This example has not been run in a generated app.
 
 ```elixir
-def holds?(%Subject{data: user}, {:account, id}, [], []), do: Accounts.account_member?(id, user)
+defmodule MyAppWeb.AssetAuth do
+  @behaviour ImmAssetStream.Auth
+  alias ImmAssetStream.{Asset, Subject}
+  alias MyAppWeb.Accounts
+  alias MyAppWeb.Accounts.{Reach, User}
 
-def holds?(%Subject{data: user}, {:account, id}, tags, groups),
-  do: user |> Reach.of(tags, groups) |> Map.has_key?(id)
+  @impl true
+  def subject(%{assigns: %{current_user: %User{} = user}}), do: {:ok, %Subject{id: user.id, data: user}}
+  def subject(_conn), do: :error
 
-def holds?(%Subject{data: user}, nil, tags, groups), do: Accounts.user_has_access?(user, tags, groups)
+  @impl true
+  def load(id) do
+    with %User{} = user <- MyApp.AuthRepo.get(User, id), do: {:ok, %Subject{id: id, data: user}}
+  end
+
+  @impl true
+  def allowed?(_subject, %Asset{public: true}), do: true
+  def allowed?(nil, _asset), do: false
+  def allowed?(%Subject{id: id}, %Asset{owner: {:user, id}}), do: true
+
+  def allowed?(%Subject{data: user}, %Asset{owner: {:account, id}, tags: [], groups: []}),
+    do: Accounts.account_member?(id, user)
+
+  def allowed?(%Subject{data: user}, %Asset{owner: {:account, id}, tags: tags, groups: groups}),
+    do: user |> Reach.of(tags, groups) |> Map.has_key?(id)
+
+  def allowed?(_subject, %Asset{tags: [], groups: []}), do: false
+  def allowed?(%Subject{data: user}, asset), do: Accounts.user_has_access?(user, asset.tags, asset.groups)
+end
 ```

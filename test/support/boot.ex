@@ -1,12 +1,11 @@
 defmodule TestApp.Boot do
-  @moduledoc "Starts the test app: a fresh database, the people, and the bucket when S3 is there."
+  @moduledoc "Starts the test app: the catalog, the people, and the bucket when S3 is there."
 
   def start do
     File.rm_rf!("test/tmp")
     File.mkdir_p!("test/tmp")
-    {:ok, _apps} = Application.ensure_all_started([:ecto_sqlite3, :req, :ex_aws, :bandit])
-    {:ok, _repo} = TestApp.Repo.start_link()
-    Ecto.Migrator.up(TestApp.Repo, 1, TestApp.Migration, log: false)
+    {:ok, _apps} = Application.ensure_all_started([:req, :ex_aws, :bandit])
+    {:ok, _catalog} = TestApp.AssetCatalog.start_link([])
     {:ok, _people} = TestApp.People.start_link([])
     s3?()
   end

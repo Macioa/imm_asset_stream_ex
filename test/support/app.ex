@@ -29,17 +29,31 @@ defmodule TestApp.Paseto do
 end
 
 defmodule TestApp.AssetToken do
-  @moduledoc "Signs with the asset key, which is not the sign-in key."
+  @moduledoc "Signs with the asset key, which is not the sign-in key, and checks the expiry."
   @behaviour ImmAssetStream.Token
   alias TestApp.Paseto
 
-  def public_key, do: "asset key" |> Paseto.keypair() |> elem(0)
+  @impl true
+  def sign(claims, ttl) do
+    expires_at = DateTime.add(DateTime.utc_now(), ttl, :second)
+    {_public, secret} = Paseto.keypair("asset key")
+    claims = Map.merge(claims, %{"typ" => "asset", "exp" => DateTime.to_iso8601(expires_at)})
+    {:ok, claims |> Jason.encode!() |> Paseto.sign(secret), expires_at}
+  end
 
   @impl true
-  def sign(claims), do: {:ok, claims |> Jason.encode!() |> Paseto.sign("asset key" |> Paseto.keypair() |> elem(1))}
+  def verify(token) do
+    {public, _secret} = Paseto.keypair("asset key")
 
-  @impl true
-  def verify(token), do: with({:ok, json} <- Paseto.open(token, public_key()), do: Jason.decode(json))
+    with {:ok, json} <- Paseto.open(token, public),
+         {:ok, %{"typ" => "asset", "exp" => exp} = claims} <- Jason.decode(json),
+         {:ok, expires_at, _offset} <- DateTime.from_iso8601(exp),
+         :gt <- DateTime.compare(expires_at, DateTime.utc_now()) do
+      {:ok, claims}
+    else
+      _refused -> :error
+    end
+  end
 end
 
 defmodule TestApp.People do
@@ -54,7 +68,7 @@ end
 defmodule TestApp.AssetAuth do
   @moduledoc "Accounts, tags and groups, read live as Immutable Stack does. The user comes from a header."
   @behaviour ImmAssetStream.Auth
-  alias ImmAssetStream.Subject
+  alias ImmAssetStream.{Asset, Subject}
   alias TestApp.People
 
   @impl true
@@ -69,11 +83,17 @@ defmodule TestApp.AssetAuth do
   def load(id), do: if(People.get(id), do: {:ok, %Subject{id: id}}, else: :error)
 
   @impl true
-  def holds?(%Subject{id: id}, {:account, account}, [], []), do: account in elem(People.get(id), 0)
+  def allowed?(_subject, %Asset{public: true}), do: true
+  def allowed?(nil, _asset), do: false
+  def allowed?(%Subject{id: id}, %Asset{owner: {:user, id}}), do: true
 
-  def holds?(%Subject{id: id}, owner, tags, groups) do
+  def allowed?(%Subject{id: id}, %Asset{owner: {:account, account}, tags: [], groups: []}),
+    do: account in elem(People.get(id), 0)
+
+  def allowed?(%Subject{id: id}, %Asset{owner: owner, tags: tags, groups: groups}) do
     {_accounts, held} = People.get(id)
-    Enum.any?(tags ++ groups, &({owner, &1} in held))
+    where = if match?({:account, _id}, owner), do: owner
+    Enum.any?(tags ++ groups, &({where, &1} in held))
   end
 end
 
@@ -91,29 +111,45 @@ defmodule TestApp.RoleAuth do
   def load(_role), do: :error
 
   @impl true
-  def holds?(%Subject{data: :admin}, _owner, _tags, _groups), do: true
-  def holds?(%Subject{data: role}, nil, tags, _groups), do: to_string(role) in tags
-  def holds?(_subject, _owner, _tags, _groups), do: false
-end
-
-defmodule TestApp.Repo do
-  @moduledoc false
-  use Ecto.Repo, otp_app: :imm_asset_stream_ex, adapter: Ecto.Adapters.SQLite3
-end
-
-defmodule TestApp.Migration do
-  @moduledoc false
-  use Ecto.Migration
-
-  alias ImmAssetStream.Catalog.Ecto, as: Store
-
-  def up, do: Store.up()
-  def down, do: Store.down()
+  def allowed?(%Subject{data: :admin}, _asset), do: true
+  def allowed?(%Subject{data: role}, %{tags: tags}), do: to_string(role) in tags
+  def allowed?(nil, _asset), do: false
 end
 
 defmodule TestApp.AssetCatalog do
-  @moduledoc false
-  use ImmAssetStream.Catalog.Ecto, repo: TestApp.Repo
+  @moduledoc "Keeps revisions in memory. An app keeps them in its database."
+  @behaviour ImmAssetStream.Catalog
+  use Agent
+
+  def start_link(_opts), do: Agent.start_link(fn -> %{} end, name: __MODULE__)
+
+  @impl true
+  def fetch(id, :current), do: find(&(&1.id == id and is_nil(&1.replaced_at)))
+  def fetch(id, revision), do: find(&(&1.id == id and &1.revision == revision))
+
+  defp find(match?), do: with(nil <- Enum.find(all(), match?), do: :error) |> found()
+  defp found(:error), do: :error
+  defp found(asset), do: {:ok, asset}
+
+  @impl true
+  def commit(asset) do
+    Agent.update(__MODULE__, fn assets ->
+      assets |> Map.new(fn {key, one} -> {key, replace(one, asset.id)} end) |> Map.put(asset.revision, asset)
+    end)
+
+    {:ok, asset}
+  end
+
+  defp replace(%{id: id, replaced_at: nil} = asset, id), do: %{asset | replaced_at: DateTime.utc_now()}
+  defp replace(asset, _id), do: asset
+
+  @impl true
+  def expired(before), do: Enum.filter(all(), &(&1.replaced_at && DateTime.before?(&1.replaced_at, before)))
+
+  @impl true
+  def forget(asset), do: Agent.update(__MODULE__, &Map.delete(&1, asset.revision))
+
+  defp all, do: Agent.get(__MODULE__, &Map.values/1)
 end
 
 defmodule TestApp.LocalFile do

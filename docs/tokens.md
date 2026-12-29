@@ -1,38 +1,64 @@
 # Tokens
 
-You sign and check tokens with the PASETO library you already use. The library fills in the claims, and checks the type and expiry.
+The library says which file a token opens. Your module adds the expiry, signs, and later checks both, with the token code your app already has.
 
 ```elixir
 defmodule MyApp.AssetToken do
   @behaviour ImmAssetStream.Token
 
   @impl true
-  def sign(claims), do: {:ok, claims |> Jason.encode!() |> MyApp.Paseto.sign(secret_key())}
+  def sign(claims, ttl) do
+    expires_at = DateTime.add(DateTime.utc_now(), ttl, :second)
+    {:ok, MyApp.Tokens.sign(claims, expires_at, key: :assets), expires_at}
+  end
 
   @impl true
-  def verify(token) do
-    with {:ok, json} <- MyApp.Paseto.open(token, public_key()), do: Jason.decode(json)
-  end
+  def verify(token), do: MyApp.Tokens.verify(token, key: :assets)
 end
 ```
 
-Use a key of its own, not your sign-in key. Otherwise a sign-in check that ignores the token's type would accept an asset token.
+`verify/1` answers `{:ok, claims}` only for a token that is genuine and has not expired. **The library doesn't check the expiry again.**
 
-The edge function reads PASETO `v4.public` when it checks tokens by itself, without a footer.
+Use a key of its own, not your sign-in key. Otherwise an asset token could be used to sign in.
+
+## With Immutable Stack's ApiToken
+
+`ApiToken.sign/2` and `open/2` do the PASETO work. This example has not been run in a generated app.
+
+```elixir
+@impl true
+def sign(claims, ttl) do
+  expires_at = DateTime.add(DateTime.utc_now(), ttl, :second)
+  claims = Map.merge(claims, %{"typ" => "asset", "exp" => DateTime.to_iso8601(expires_at)})
+  {:ok, claims |> Jason.encode!() |> ApiToken.sign(secret_key()), expires_at}
+end
+
+@impl true
+def verify(token) do
+  with {:ok, json} <- ApiToken.open(token, public_key()),
+       {:ok, %{"typ" => "asset", "exp" => exp} = claims} <- Jason.decode(json),
+       {:ok, expires_at, _offset} <- DateTime.from_iso8601(exp),
+       true <- DateTime.after?(expires_at, DateTime.utc_now()),
+       do: {:ok, claims}
+end
+```
+
+`secret_key/0` and `public_key/0` are yours, from a seed other than `API_TOKEN_SIGNING_SEED`.
 
 ## Claims
 
+What the library gives to `sign/2`:
+
 ```json
 {
-  "typ": "asset", "jti": "...", "sub": "user id", "iat": "...", "exp": "...",
-  "aid": "report-42", "var": "original", "rev": "01jga7",
+  "sub": "user id", "aid": "report-42", "var": "original", "rev": "01jga7",
   "bucket": "my-bucket", "key": "assets/report-42/01jga7/original/report.pdf",
   "etag": "\"9b2c\"", "size": 1048576
 }
 ```
 
-A token opens this one file. The address and parameters of a request can't change that.
+`verify/1` must return them unchanged. A token opens this one file, and the address and parameters of a request can't change that.
 
 ## bind
 
-`bind: :url` adds the signed S3 URL as `url`. A `v4.public` token is signed but **not encrypted**, so whoever has the token can read that URL and use it until it expires. Use it only when the edge checks tokens by itself without a bucket of its own.
+`bind: :url` adds the signed S3 URL as `url`. A PASETO `v4.public` token or a signed JWT is **not encrypted**, so whoever has the token can read that URL and use it until it expires. Use it only when the edge checks tokens by itself without a bucket of its own.

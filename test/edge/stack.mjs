@@ -10,7 +10,7 @@
  * // node test/edge/stack.mjs
  */
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -75,18 +75,30 @@ const startStack = async ({ origins = SHARED.ALLOWED_ORIGINS, log = process.env.
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
 
+  /** Passes the verify adapter, as the docs tell an app to */
+  const addVerify = (target) => {
+    const index = join(target, "index.js");
+    const code = readFileSync(index, "utf8").replace(
+      /createAssetEdge\(((?:[\w.]|\(\))+)\)/,
+      "createAssetEdge($1, { verify })",
+    );
+    cpSync(join(HERE, "verify_paseto.js"), join(target, "verify_paseto.js"));
+    writeFileSync(index, `import { verify } from "./verify_paseto.js";\n${code}`);
+  };
+
   /** The same files `mix imm_asset_stream.gen.edge` writes */
-  const edgeFiles = (host, name) => {
+  const edgeFiles = (host, name, local) => {
     const target = join(dir, name);
     cpSync(join(ROOT, "priv/edge/hosts", host), target, { recursive: true });
     cpSync(join(ROOT, "priv/edge/asset_edge.js"), join(target, "asset_edge.js"));
     writeFileSync(join(target, "package.json"), '{ "type": "module" }');
+    if (local) addVerify(target);
     return target;
   };
 
   const wrangler = join(HERE, "node_modules/wrangler/bin/wrangler.js");
-  const cloudflare = (port, vars, { bucket = false } = {}) => {
-    const cwd = edgeFiles("cloudflare", `cloudflare-${port}`);
+  const cloudflare = (port, vars, { bucket = false, local = bucket } = {}) => {
+    const cwd = edgeFiles("cloudflare", `cloudflare-${port}`, local);
     const lines = Object.entries({ ...shared, ...vars }).map(([name, value]) => `${name} = "${value}"`);
     const binding = bucket ? '[[r2_buckets]]\nbinding = "BUCKET"\nbucket_name = "test-assets"\n' : "";
     writeFileSync(
@@ -104,9 +116,9 @@ const startStack = async ({ origins = SHARED.ALLOWED_ORIGINS, log = process.env.
     run(process.execPath, [wrangler, "dev", "--port", String(port), "--ip", "127.0.0.1", "--inspector-port", String(port + 1000)], { cwd });
   };
 
-  const plain = (host, port, vars) => {
-    const cwd = edgeFiles(host, `${host}-${port}`);
-    const env = { ...process.env, ...shared, ...vars, PORT: String(port) };
+  const plain = (host, port, { local = false } = {}) => {
+    const cwd = edgeFiles(host, `${host}-${port}`, local);
+    const env = { ...process.env, ...shared, PORT: String(port) };
     if (host === "node") return run(process.execPath, ["index.js"], { cwd, env });
     return run(process.execPath, [join(HERE, "node_modules/deno/bin.cjs"), "run", "-A", "index.js"], { cwd, env });
   };
@@ -126,12 +138,12 @@ const startStack = async ({ origins = SHARED.ALLOWED_ORIGINS, log = process.env.
     });
     cloudflare(PORTS.cloudflare, {});
     cloudflare(PORTS.cloudflareUrl, { DELIVER: "url" });
-    cloudflare(PORTS.cloudflareLocal, { VERIFY: "local" });
-    cloudflare(PORTS.cloudflareBucket, { VERIFY: "local" }, { bucket: true });
-    plain("deno", PORTS.deno, {});
-    plain("deno", PORTS.denoLocal, { VERIFY: "local" });
-    plain("node", PORTS.node, {});
-    plain("node", PORTS.nodeLocal, { VERIFY: "local" });
+    cloudflare(PORTS.cloudflareLocal, {}, { local: true });
+    cloudflare(PORTS.cloudflareBucket, {}, { bucket: true });
+    plain("deno", PORTS.deno);
+    plain("deno", PORTS.denoLocal, { local: true });
+    plain("node", PORTS.node);
+    plain("node", PORTS.nodeLocal, { local: true });
     await Promise.all(Object.entries(PORTS).map(([name, port]) => waitFor(port, name)));
   } catch (error) {
     stop();

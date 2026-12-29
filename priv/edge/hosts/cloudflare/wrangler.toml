@@ -3,7 +3,6 @@ main = "index.js"
 compatibility_date = "2026-01-01"
 
 [vars]
-VERIFY = "introspect"
 DELIVER = "proxy"
 AUTH_URL = "https://app.example.com/assets/verify"
 ORIGIN_HOSTS = "s3.amazonaws.com"
@@ -11,7 +10,7 @@ ALLOWED_ORIGINS = "https://app.example.com"
 
 # Set the secret with: wrangler secret put EDGE_SECRET
 
-# With VERIFY = "local", files can come straight from R2:
+# With a verify adapter, files can come straight from R2:
 # [[r2_buckets]]
 # binding = "BUCKET"
 # bucket_name = "my-assets"

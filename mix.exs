@@ -21,7 +21,7 @@ defmodule ImmAssetStream.MixProject do
   defp elixirc_paths(:test), do: ["lib", "test/support"]
   defp elixirc_paths(_), do: ["lib"]
 
-  # The app chooses the optional ones: S3, relaying S3 through the server, the ready-made catalog
+  # The app chooses the optional ones: S3, and relaying S3 through the server
   defp deps do
     [
       {:waffle, "~> 1.1 or ~> 2.0"},
@@ -33,8 +33,6 @@ defmodule ImmAssetStream.MixProject do
       {:ex_aws_s3, "~> 2.5", optional: true},
       {:sweet_xml, "~> 0.7", optional: true},
       {:req, "~> 0.5", optional: true},
-      {:ecto_sql, "~> 3.12", optional: true},
-      {:ecto_sqlite3, "~> 0.17", only: :test},
       {:bandit, "~> 1.5", only: :test},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.34", only: :dev, runtime: false}

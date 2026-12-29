@@ -16,8 +16,6 @@ if config_env() == :test do
 
   shared = [token: TestApp.AssetToken, catalog: TestApp.AssetCatalog, edge_secret: "edge secret"]
 
-  config :imm_asset_stream_ex, TestApp.Repo, database: "test/tmp/test.db", log: false, pool_size: 1
-
   config :imm_asset_stream_ex,
          TestApp.LocalAssets,
          shared ++ [auth: TestApp.AssetAuth, definition: TestApp.LocalFile, server_url: "/local/stream"]

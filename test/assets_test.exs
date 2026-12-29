@@ -240,7 +240,7 @@ defmodule ImmAssetStream.AssetsTest do
       {:ok, claims} = AssetToken.verify(grant!(LocalAssets, id, subject).token)
 
       for key <- ["../../mix.exs", "assets/other"] do
-        {:ok, token} = AssetToken.sign(%{claims | "key" => key})
+        {:ok, token, _expires_at} = AssetToken.sign(%{claims | "key" => key}, 60)
         assert LocalAssets.verify(token) == :error
       end
 
@@ -255,7 +255,7 @@ defmodule ImmAssetStream.AssetsTest do
       exp = DateTime.utc_now() |> DateTime.add(60) |> DateTime.to_iso8601()
       access = %{"sub" => subject.id, "exp" => exp}
       assert LocalAssets.verify(access |> Jason.encode!() |> Paseto.sign(secret)) == :error
-      {:ok, same_key} = AssetToken.sign(access)
+      {:ok, same_key, _expires_at} = AssetToken.sign(access, 60)
       assert LocalAssets.verify(same_key) == :error
     end
   end
@@ -303,6 +303,40 @@ defmodule ImmAssetStream.AssetsTest do
       assert stream("/local/stream", token).status == 401
     end
 
+    test "A1, A2, A4 the adapter decides, from the owner and labels it is given", %{
+      id: id,
+      user: user,
+      subject: subject
+    } do
+      People.put(user, ["acme"], [{nil, "reports"}, {{:account, "acme"}, "finance"}])
+
+      for {access, allowed} <- [
+            {[owner: {:user, user}], true},
+            {[owner: {:user, "someone"}], false},
+            {[owner: {:user, "someone"}, tags: ["reports"]], true},
+            {[owner: {:account, "acme"}], true},
+            {[owner: {:account, "other"}], false},
+            {[owner: {:account, "acme"}, groups: ["finance"]], true},
+            {[owner: {:account, "other"}, groups: ["finance"]], false},
+            {[owner: {:account, "acme"}, tags: ["reports"]], false},
+            {[tags: ["reports"]], true},
+            {[], false}
+          ] do
+        {:ok, _asset} = LocalAssets.store(id, file("x"), access)
+        assert {access, match?({:ok, _grant}, LocalAssets.grant(id, subject))} == {access, allowed}
+      end
+    end
+
+    defmodule Unsure do
+      @moduledoc false
+      def allowed?(_subject, _asset), do: nil
+    end
+
+    test "anything but true is a refusal", %{id: id, subject: subject} do
+      {:ok, _asset} = LocalAssets.store(id, file("x"), public: true)
+      assert {:error, :not_found} = Grants.grant(configure(LocalAssets, auth: Unsure), id, subject, [])
+    end
+
     test "the current revision decides who may read an older one", %{id: id, subject: subject} do
       {:ok, one} = LocalAssets.store(id, file("one"), tags: ["reports"])
       {:ok, _two} = LocalAssets.store(id, file("two"), tags: ["secret"])
@@ -342,13 +376,6 @@ defmodule ImmAssetStream.AssetsTest do
       assert %{via: :server, url: "/local/stream"} = grant!(LocalAssets, id, subject)
       edge = configure(LocalAssets, via: :edge, edge_url: "https://edge")
       assert {:ok, %{via: :edge, url: "https://edge"}} = Grants.grant(edge, id, subject, [])
-    end
-
-    test "the owner and labels survive the database", %{id: id} do
-      {:ok, _asset} = LocalAssets.store(id, file("x"), owner: {:account, "acme"}, tags: ["a"], groups: ["b"])
-
-      assert {:ok, %{owner: {:account, "acme"}, tags: ["a"], groups: ["b"], public: false}} =
-               AssetCatalog.fetch(id, :current)
     end
   end
 

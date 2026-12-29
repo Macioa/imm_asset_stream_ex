@@ -7,7 +7,7 @@ defmodule ImmAssetStream.Grants do
       {:ok, grant} = ImmAssetStream.Grants.grant(config, "report-42", subject, [])
       {:ok, %{file: file}} = ImmAssetStream.Grants.verify(config, grant.token)
   """
-  alias ImmAssetStream.{Asset, Claims, Config, Policy, Subject}
+  alias ImmAssetStream.{Asset, Claims, Config, Subject}
 
   @doc """
   Grants one download. The current revision decides who may read it, also when an older one is asked
@@ -28,7 +28,7 @@ defmodule ImmAssetStream.Grants do
     end
   end
 
-  defp allowed?(%{auth: auth}, subject, asset), do: Policy.allowed?(subject, asset, &auth.holds?(subject, &1, &2, &3))
+  defp allowed?(%{auth: auth}, subject, asset), do: auth.allowed?(subject, asset) == true
 
   defp pinned(_catalog, current, nil), do: {:ok, current}
   defp pinned(_catalog, %Asset{revision: revision} = current, revision), do: {:ok, current}
@@ -38,11 +38,9 @@ defmodule ImmAssetStream.Grants do
   end
 
   defp issue(%{ttl: ttl, token: token} = config, asset, variant, file, subject) do
-    now = DateTime.utc_now()
-
     with {:ok, signed} <- signed_url(config, asset, file),
-         claims = Claims.new(asset, variant, subject, now: now, ttl: ttl, url: config.bind == :url && signed),
-         {:ok, token} <- token.sign(claims) do
+         claims = Claims.new(asset, variant, subject, url: config.bind == :url && signed),
+         {:ok, token, expires_at} <- token.sign(claims, ttl) do
       {via, url} = route(config, signed)
 
       {:ok,
@@ -57,7 +55,7 @@ defmodule ImmAssetStream.Grants do
          via: via,
          url: url,
          token: token,
-         expires_at: claims["exp"]
+         expires_at: DateTime.to_iso8601(expires_at)
        }}
     end
   end
@@ -76,8 +74,7 @@ defmodule ImmAssetStream.Grants do
   @doc "The asset, file and claims behind a token, while its holder may still read the asset."
   @spec verify(Config.t(), String.t()) :: {:ok, map()} | :error
   def verify(%{catalog: catalog, token: token} = config, encoded) do
-    with {:ok, claims} <- token.verify(encoded),
-         {:ok, %{"aid" => id, "rev" => revision, "var" => variant} = claims} <- Claims.check(claims, DateTime.utc_now()),
+    with {:ok, %{"aid" => id, "rev" => revision, "var" => variant} = claims} <- token.verify(encoded),
          {:ok, current} <- catalog.fetch(id, :current),
          {:ok, subject} <- load(config, claims["sub"]),
          true <- allowed?(config, subject, current),
