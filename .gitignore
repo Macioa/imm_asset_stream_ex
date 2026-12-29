@@ -1,0 +1,12 @@
+/_build/
+/deps/
+/doc/
+/cover/
+/test/edge/node_modules/
+/test/edge/.wrangler/
+/test/tmp/
+*.ez
+*.db
+*.db-shm
+*.db-wal
+erl_crash.dump
