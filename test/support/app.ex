@@ -104,8 +104,11 @@ end
 defmodule TestApp.Migration do
   @moduledoc false
   use Ecto.Migration
-  def up, do: ImmAssetStream.Catalog.Ecto.up()
-  def down, do: ImmAssetStream.Catalog.Ecto.down()
+
+  alias ImmAssetStream.Catalog.Ecto, as: Store
+
+  def up, do: Store.up()
+  def down, do: Store.down()
 end
 
 defmodule TestApp.AssetCatalog do
@@ -154,6 +157,8 @@ defmodule TestApp.Router do
   @moduledoc "Serves both storages. `/s3` and `/local` take the three plugs, and `/people` changes access."
   use Plug.Router
 
+  alias ImmAssetStream.Plug.HTTP
+
   plug(:cors)
   plug(:match)
   plug(Plug.Parsers, parsers: [:json], json_decoder: Jason, pass: ["*/*"])
@@ -178,10 +183,19 @@ defmodule TestApp.Router do
     send_resp(conn, 204, "")
   end
 
+  put "/random/:storage/:id/:size" do
+    assets = %{"local" => TestApp.LocalAssets, "s3" => TestApp.S3Assets}[storage]
+    bytes = size |> String.to_integer() |> :crypto.strong_rand_bytes()
+    {:ok, _asset} = assets.store(id, %{filename: "file.bin", binary: bytes}, tags: ["reports"])
+    sha = :sha256 |> :crypto.hash(bytes) |> Base.encode16(case: :lower)
+    HTTP.json(conn, 200, %{sha: sha})
+  end
+
   get "/memory" do
-    :erlang.garbage_collect()
+    # What an upload left behind would hide what a download adds
+    if conn.query_string == "settle", do: collect_garbage()
     body = %{total: :erlang.memory(:total), processes: length(Process.list())}
-    ImmAssetStream.Plug.HTTP.json(conn, 200, body)
+    HTTP.json(conn, 200, body)
   end
 
   match(_, do: send_resp(conn, 404, ""))
@@ -196,5 +210,11 @@ defmodule TestApp.Router do
       ])
 
     if conn.method == "OPTIONS", do: conn |> send_resp(204, "") |> halt(), else: conn
+  end
+
+  # Without waiting for each one: a process that reads from the terminal never answers
+  defp collect_garbage do
+    Enum.each(Process.list(), &:erlang.garbage_collect(&1, async: :settle))
+    Process.sleep(500)
   end
 end

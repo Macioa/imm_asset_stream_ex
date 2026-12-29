@@ -45,7 +45,7 @@ const isOpen = (port) =>
     socket.once("error", () => done(false));
   });
 
-const waitFor = async (port, name, until = Date.now() + 90_000) => {
+const waitFor = async (port, name, until = Date.now() + 40_000) => {
   if (await isOpen(port)) return;
   if (Date.now() > until) throw new Error(`${name} did not start`);
   await new Promise((done) => setTimeout(done, 200));
@@ -58,7 +58,7 @@ const startStack = async ({ origins = SHARED.ALLOWED_ORIGINS, log = process.env.
   const shared = { ...SHARED, ALLOWED_ORIGINS: origins };
 
   const run = (command, args, options = {}) => {
-    const child = spawn(command, args, { cwd: ROOT, stdio: log ? "inherit" : "ignore", ...options });
+    const child = spawn(command, args, { cwd: ROOT, stdio: ["pipe", log ? "inherit" : "ignore", log ? "inherit" : "ignore"], ...options });
     child.on("error", (error) => console.error(command, error.message));
     children.push(child);
   };
@@ -120,7 +120,7 @@ const startStack = async ({ origins = SHARED.ALLOWED_ORIGINS, log = process.env.
       { stdio: "ignore" },
     );
     await waitFor(PORTS.s3, "S3");
-    run("mix", ["run", "--no-halt", "test/support/serve.exs"], {
+    run("mix", ["run", "test/support/serve.exs"], {
       shell: WINDOWS,
       env: { ...process.env, MIX_ENV: "test", TLS_DIR: dir, APP_PORT: String(PORTS.app), TLS_PORT: String(PORTS.appTls) },
     });
@@ -145,6 +145,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { stop } = await startStack({ origins: process.env.STACK_ORIGINS });
   process.on("SIGINT", () => (stop(), process.exit()));
   process.on("SIGTERM", () => (stop(), process.exit()));
+  process.on("disconnect", () => (stop(), process.exit()));
   process.on("message", () => (stop(), process.exit()));
   console.log("ready");
   process.send?.("ready");

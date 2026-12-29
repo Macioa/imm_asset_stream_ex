@@ -45,9 +45,10 @@ const allow = (user, tags) =>
   });
 
 /** Stores a file and gives a new user a grant for it */
-const granted = async ({ bytes = Buffer.from("0123456789"), storage = "s3" } = {}) => {
+const granted = async ({ bytes = Buffer.from("0123456789"), size, storage = "s3" } = {}) => {
   const [id, user] = [unique("asset"), unique("user")];
-  await fetch(`${app}/files/${storage}/${id}`, { method: "PUT", body: bytes });
+  if (size) await fetch(`${app}/random/${storage}/${id}/${size}`, { method: "PUT" });
+  else await fetch(`${app}/files/${storage}/${id}`, { method: "PUT", body: bytes });
   await allow(user, ["reports"]);
   const response = await fetch(`${app}/${storage}/grants`, {
     method: "POST",
@@ -228,11 +229,11 @@ describe("the server over HTTP/2", () => {
     });
 
     it(`S5, S7 keeps memory flat for ten ${storage} downloads, and cleans up`, async () => {
-      const size = 50_000_000;
-      const grants = await Promise.all([granted({ bytes: randomBytes(size), storage })]);
-      const memory = async () => (await fetch(`${app}/memory`)).json();
-      const { token } = grants[0].grant;
-      const idle = await memory();
+      const size = Number(process.env.STREAM_MB ?? 50) * 1_000_000;
+      const { grant } = await granted({ size, storage });
+      const memory = async (query = "") => (await fetch(`${app}/memory${query}`)).json();
+      const { token } = grant;
+      const idle = await memory("?settle");
       const session = open();
       const seen = { peak: 0 };
       const timer = setInterval(async () => (seen.peak = Math.max(seen.peak, (await memory()).total)), 100);
@@ -240,7 +241,7 @@ describe("the server over HTTP/2", () => {
       clearInterval(timer);
       assert.ok(all.every((one) => one.size === size));
       const grown = (seen.peak - idle.total) / 1e6;
-      console.log(`${storage}: 10 x 50 MB raised memory by ${grown.toFixed(0)} MB`);
+      console.log(`${storage}: 10 x ${size / 1e6} MB raised memory by ${grown.toFixed(0)} MB`);
       assert.ok(grown < 100, `grew ${grown} MB`);
 
       const quitter = session.request({ ":path": `/${storage}/stream`, authorization: `Bearer ${token}` });

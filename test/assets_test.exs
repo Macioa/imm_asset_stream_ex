@@ -6,6 +6,7 @@ defmodule ImmAssetStream.AssetsTest do
   import Plug.Test, only: [conn: 2, conn: 3]
 
   alias ImmAssetStream.{Config, Grants, Subject}
+  alias ImmAssetStream.Origin.Local
   alias TestApp.{AssetCatalog, AssetToken, LocalAssets, Paseto, People, RoleAssets, Router, S3Assets}
 
   setup do
@@ -244,7 +245,7 @@ defmodule ImmAssetStream.AssetsTest do
       end
 
       place = %{definition: TestApp.LocalFile, bucket: nil, key: "../../mix.exs"}
-      assert {:error, :unsafe_key} = ImmAssetStream.Origin.Local.head(place)
+      assert {:error, :unsafe_key} = Local.head(place)
     end
 
     test "G7 asset and sign-in tokens are not interchangeable", %{id: id, subject: subject} do

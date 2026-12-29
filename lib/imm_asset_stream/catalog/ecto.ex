@@ -27,18 +27,20 @@ if Code.ensure_loaded?(Ecto.Schema) and Code.ensure_loaded?(Ecto.Migration) do
     @doc false
     defmacro __using__(opts) do
       quote bind_quoted: [opts: opts] do
+        alias ImmAssetStream.Catalog.Ecto, as: Store
+
         @behaviour ImmAssetStream.Catalog
         @repo Keyword.fetch!(opts, :repo)
         @repo_opts Keyword.get(opts, :repo_opts, [])
 
         @impl true
-        def fetch(id, revision), do: ImmAssetStream.Catalog.Ecto.fetch({@repo, @repo_opts}, id, revision)
+        def fetch(id, revision), do: Store.fetch({@repo, @repo_opts}, id, revision)
         @impl true
-        def commit(asset), do: ImmAssetStream.Catalog.Ecto.commit({@repo, @repo_opts}, asset)
+        def commit(asset), do: Store.commit({@repo, @repo_opts}, asset)
         @impl true
-        def expired(before), do: ImmAssetStream.Catalog.Ecto.expired({@repo, @repo_opts}, before)
+        def expired(before), do: Store.expired({@repo, @repo_opts}, before)
         @impl true
-        def forget(asset), do: ImmAssetStream.Catalog.Ecto.forget({@repo, @repo_opts}, asset)
+        def forget(asset), do: Store.forget({@repo, @repo_opts}, asset)
       end
     end
 
