@@ -29,6 +29,17 @@ config :my_app, MyApp.Assets,
 
 You write the last three: [auth](docs/auth.md), [token](docs/tokens.md) and [catalog](docs/catalog.md).
 
+## Decide who may read a file
+
+```elixir
+def allowed?(_subject, %Asset{public: true}), do: true
+def allowed?(%Subject{id: id}, %Asset{owner: {:user, id}}), do: true
+def allowed?(%Subject{data: user}, %Asset{tags: tags}), do: Enum.any?(tags, &(&1 in user.tags))
+def allowed?(_subject, _asset), do: false
+```
+
+This goes in your auth module. It decides what the owner, tags, groups and `public` below [mean](docs/access.md).
+
 ## Add the endpoints
 
 ```elixir
@@ -107,6 +118,16 @@ config :my_app, MyApp.Assets,
   edge_url: "https://assets.example.com",
   edge_secret: System.fetch_env!("EDGE_SECRET")
 ```
+
+## Check tokens at the edge without your server
+
+```js
+import { verify } from "./my_tokens.js";
+
+export default { fetch: (request, env) => createAssetEdge(env, { verify })(request) };
+```
+
+[When to use it](docs/edge.md#checking-tokens-without-your-server)
 
 ## Delete old versions
 
