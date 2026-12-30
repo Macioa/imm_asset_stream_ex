@@ -3,7 +3,7 @@
 Private file downloads on [Waffle](https://hexdocs.pm/waffle): short-lived grants, resumable streams and an edge function.
 
 ```elixir
-{:imm_asset_stream_ex, path: "../imm_asset_stream_ex"}
+{:imm_asset_stream_ex, github: "Macioa/imm_asset_stream_ex", tag: "v1.0.0"}
 ```
 
 ## Set up
